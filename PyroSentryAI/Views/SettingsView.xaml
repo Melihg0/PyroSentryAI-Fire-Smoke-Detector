@@ -7,7 +7,7 @@
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800">
 
-    <!-- ADETA COMBOBOXU YENİDEN URETTIK  ILK 108 SATIRI ATLA Combobox stili tanımlı -->
+    <!-- Standart Combobox yetersiz kaldi ilk 108 satir yeniden combobox tasarimi yapildi. -->
     <UserControl.Resources>
         <Style x:Key="ThemedComboBoxStyle" TargetType="{x:Type ComboBox}">
             <!-- ComboBox kapalıyken nasıl görüneceğini belirleyen genel ayarlar -->
@@ -19,12 +19,12 @@
             <Setter Property="FontSize" Value="16"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <!-- ComboBox'ın tüm görsel yapısını burada baştan çiziyoruz -->
+                    <!-- ComboBox'in gorsel yapisi-->
                     <ControlTemplate TargetType="{x:Type ComboBox}">
                         <Grid>
                             <!-- 1. ANA YAPI: Kutu ve Açılır Pencere -->
 
-                            <!-- ComboBox'ın kapalıyken gördüğümüz ana kutusu. Tıklanabilir bir butondur. -->
+                            <!-- ComboBox'ın kapalıyken gördüğümüz ana kutusu. -->
                             <ToggleButton x:Name="toggleButton" 
                                       Background="{TemplateBinding Background}" 
                                       BorderBrush="{TemplateBinding BorderBrush}" 
@@ -55,7 +55,7 @@
                                 </ToggleButton.Template>
                             </ToggleButton>
 
-                            <!-- Tıkladığımızda açılan pencere. -->
+                            <!-- Açılan pencere. -->
                             <Popup x:Name="PART_Popup" AllowsTransparency="true" IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}" Placement="Bottom">
                                 <Border Background="{StaticResource SecondaryBackgroundBrush}" 
                                     BorderBrush="{StaticResource AccentBrush1}" 
@@ -108,7 +108,7 @@
     </UserControl.Resources>
 
 
-    <!--Buradan baslıyor-->
+    <!--Stil ve kaynak tanımları sonu, ana arayüz başlangıcı. -->
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="1.5*"/>
@@ -194,13 +194,14 @@
           
                 <!-- KAMERA EKLE BUTONU -->
                 <Button Style="{StaticResource BaseButtonStyle}"
-                    Command="{Binding AddCameraAsyncCommand}"
+                    Command="{Binding AddCameraCommand}"
                     Content="Kamerayı Ekle"
                     Background="{StaticResource AccentBrush}"
                     Foreground="{StaticResource PrimaryTextBrush}"
                     Width="200" HorizontalAlignment="Left" Margin="0,30,0,0" />
             </StackPanel>
         </ScrollViewer>
+        <!-- Mevcut kameraların listelendiği ve yonetildigi alan -->
         <Grid Grid.Column="1" Margin="20,40,40,40">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top"
@@ -273,8 +274,8 @@
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Button Style="{StaticResource ActionButtonStyle}"
-                                    Command="{Binding DataContext.ToggleCameraStatusAsyncCommand, 
-                                        RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                    Command="{Binding DataContext.ToggleCameraStatusCommand, 
+                                              RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                     CommandParameter="{Binding}" />
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>

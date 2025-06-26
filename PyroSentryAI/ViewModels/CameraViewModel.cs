@@ -21,6 +21,7 @@ namespace PyroSentryAI.ViewModels
         private readonly IMessenger _messenger;
         private readonly LibVLC _vlcEngine;
 
+
         public int CameraId
         {
             get
@@ -50,7 +51,7 @@ namespace PyroSentryAI.ViewModels
         [ObservableProperty]
         private bool _isInAlarmState;
         private CancellationTokenSource _analysisCts;
-
+        private volatile int _targetCycleTimeMs;
         public CameraViewModel(TblCamera camera, IAIAnalysisService aiAnalysisService, IMessenger messenger, LibVLC vlcEngine, bool initializePlayer = true)
         {
             cameraModel = camera;
@@ -90,7 +91,7 @@ namespace PyroSentryAI.ViewModels
             MediaPlayer?.Dispose();
         }
 
-        public void StartAnalysis()
+        public void StartAnalysis(int initialFps)
         {
             if (IsAnalysisActive)
             {
@@ -99,10 +100,10 @@ namespace PyroSentryAI.ViewModels
             IsAnalysisActive = true;
             _analysisCts = new CancellationTokenSource();
             var token = _analysisCts.Token; //Telsiz Mantıgı
+            _targetCycleTimeMs = 1000 / initialFps;
             Task.Run(async () =>
             {
                 var stopwatch = new Stopwatch();
-                const int targetCycleTimeMs = 250;
                 // 5. Sonsuz Devriye Döngüsü: İptal sinyali gelene kadar devam et.
                 while (!token.IsCancellationRequested)
                 {
@@ -153,7 +154,7 @@ namespace PyroSentryAI.ViewModels
                         }
                         stopwatch.Stop();
                         long elapsedMs = stopwatch.ElapsedMilliseconds;
-                        long delay = targetCycleTimeMs - elapsedMs;
+                        long delay = _targetCycleTimeMs - elapsedMs;
 
                         if (delay > 0)
                         {
@@ -186,6 +187,13 @@ namespace PyroSentryAI.ViewModels
                 IsObjectDetected = false;
                 _messenger.Send(new AlarmStateChangedMessage(this.CameraId, this.CameraName, new List<string>()));
             }
+        }
+        public void UpdateAnalysisSettings(int newFps, decimal newConfidence)
+        {
+            // Yeni FPS'e göre milisaniye cinsinden yeni bekleme süresini hesapla ve ayarla 
+            _targetCycleTimeMs = 1000 / newFps;
+            // Yeni güven eşiğini AI servisine bildir
+            _aiAnalysisService.SetConfidenceThreshold((float)newConfidence);
         }
     }
 }

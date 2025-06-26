@@ -14,7 +14,7 @@ using System.Windows.Threading;
 
 namespace PyroSentryAI.ViewModels
 {
-    public partial class HomeViewModel : ObservableObject, IRecipient<CameraAddedMessage>, IRecipient<CameraStatusChangedMessage>, IRecipient<AlarmStateChangedMessage>
+    public partial class HomeViewModel : ObservableObject, IRecipient<CameraAddedMessage>, IRecipient<CameraStatusChangedMessage>, IRecipient<AlarmStateChangedMessage>, IRecipient<SettingsChangedMessage>
     {
         public ObservableCollection<CameraViewModel> Cameras { get; } = new();
 
@@ -22,6 +22,7 @@ namespace PyroSentryAI.ViewModels
         private readonly IMessenger _messenger;
         private readonly ICameraViewModelFactory _cameraFactory;
         private readonly DispatcherTimer _alarmCooldownTimer;
+        private Models.TblSetting _currentSettings;
 
         [ObservableProperty]
         private bool _isGlobalAlarmActive;
@@ -47,7 +48,7 @@ namespace PyroSentryAI.ViewModels
         }
         public async void Receive(CameraStatusChangedMessage message)
         {
-            await Application.Current.Dispatcher.InvokeAsync(() =>
+            await Application.Current.Dispatcher.InvokeAsync(async () =>
             {
                 try
                 {
@@ -73,7 +74,11 @@ namespace PyroSentryAI.ViewModels
                             }
                             var cameraVM = _cameraFactory.Create(updatedCamera);
                             Cameras.Add(cameraVM);
-                            cameraVM.StartAnalysis();
+                            if (_currentSettings == null)
+                            {
+                                _currentSettings = await _dbService.GetSettingsAsync();
+                            }
+                            cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
                         }
                     }
                 }
@@ -86,7 +91,7 @@ namespace PyroSentryAI.ViewModels
 
         public async void Receive(CameraAddedMessage message)
         {
-            await Application.Current.Dispatcher.InvokeAsync(() =>
+            await Application.Current.Dispatcher.InvokeAsync(async () =>
             {
                 try
                 {
@@ -99,7 +104,11 @@ namespace PyroSentryAI.ViewModels
                     var cameraVM = _cameraFactory.Create(newCamera);
                     {
                         Cameras.Add(cameraVM);
-                        cameraVM.StartAnalysis();
+                        if (_currentSettings == null)
+                        {
+                            _currentSettings = await _dbService.GetSettingsAsync();
+                        }
+                        cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
                     }
                 }
                 catch (Exception ex)
@@ -169,6 +178,7 @@ namespace PyroSentryAI.ViewModels
         {
             try
             {
+                _currentSettings = await _dbService.GetSettingsAsync();
                 var activeCamerasFromDb = await _dbService.GetActiveCamerasAsync();
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
@@ -183,7 +193,7 @@ namespace PyroSentryAI.ViewModels
                             }
                             var cameraVM = _cameraFactory.Create(dbCamera);
                             Cameras.Add(cameraVM);
-                            cameraVM.StartAnalysis();
+                            cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
                         }
                         catch (Exception ex)
                         {
@@ -212,6 +222,14 @@ namespace PyroSentryAI.ViewModels
                 {
                     camVM.IsInAlarmState = false;
                 }
+            }
+        }
+
+        public void Receive(SettingsChangedMessage message)
+        {
+            foreach (var cameraVM in Cameras)
+            {
+                cameraVM.UpdateAnalysisSettings(message.NewAnalysisFps, message.NewConfidenceThreshold);
             }
         }
     }

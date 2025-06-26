@@ -19,16 +19,14 @@ namespace PyroSentryAI.ViewModels
         private object _currentView;
 
         [ObservableProperty]
-        private bool _isAlarmBannerVisible; // Rozeti göster gizle
+        private bool _isAlarmBannerVisible; // Alarm banner'ının görünürlüğü
 
         [ObservableProperty]
-        private bool _isAlarmPanelOpen;  //Rozete tıklandığında alarm panelini açma kapama
-
+        private string _alarmBadgeText;  // Aktif alarm sayısı 
         [ObservableProperty]
-        private string _alarmBadgeText;  // Rozette gösterilecek metin
+        private bool _isMenuOpen;
 
-        public ObservableCollection<string> AlarmPanelDetails { get; } = new(); //Rozete tıklandığında gösterilecek detaylar
-
+        public ObservableCollection<string> AlarmPanelDetails { get; } = new();  // Alarm panelindeki detaylar
         public MainViewModel(IServiceProvider serviceProvider, IMessenger messenger)
         {
             _serviceProvider = serviceProvider;
@@ -57,12 +55,6 @@ namespace PyroSentryAI.ViewModels
             await viewModel.LoadInitialDataAsync(); // Verileri yüklemeden geçme
             CurrentView = viewModel;
         }
-        [RelayCommand]
-        private void ToggleAlarmPanel()
-        {
-            IsAlarmPanelOpen = !IsAlarmPanelOpen;
-        }
-
         public async void Receive(GlobalAlarmInfoMessage message)
         {
             IsAlarmBannerVisible = message.IsAlarmActive;
@@ -82,7 +74,6 @@ namespace PyroSentryAI.ViewModels
                 }
                 else
                 {
-                    IsAlarmPanelOpen = false;
                     AlarmPanelDetails.Clear();
                 }
             });

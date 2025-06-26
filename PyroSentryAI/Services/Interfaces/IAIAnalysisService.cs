@@ -10,6 +10,7 @@ namespace PyroSentryAI.Services.Interfaces
 {        public interface IAIAnalysisService
         {
             Task<List<DetectionResult>> DetectObjectsAsync(Image<Rgb24> image);
+            void SetConfidenceThreshold(float newThreshold);
         }
         public class DetectionResult
         {

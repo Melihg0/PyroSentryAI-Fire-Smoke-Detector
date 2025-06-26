@@ -135,6 +135,7 @@ namespace PyroSentryAI.ViewModels
                     // Değiştirilmiş nesneyi, artık zorla güncelleme yapacak olan servise yolla
                     await _dbService.UpdateSettingsAsync(settingsToUpdate);
 
+                    _messenger.Send(new SettingsChangedMessage(settingsToUpdate.AnalysisFps, settingsToUpdate.ConfidenceThreshold));
                     MessageBox.Show("Ayarlar başarıyla kaydedildi.", "Bilgi", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 

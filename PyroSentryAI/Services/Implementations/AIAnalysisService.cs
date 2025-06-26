@@ -20,6 +20,7 @@ namespace PyroSentryAI.Services.Implementations
         private readonly InferenceSession _session;
         private readonly string _modelPath;
         private readonly string[] _classLabels = new string[] { "smoke", "fire" };
+        private volatile float _confidenceThreshold = 0.3f;
         public AIAnalysisService()
         {
             try
@@ -99,7 +100,7 @@ namespace PyroSentryAI.Services.Implementations
                         }
                     }
 
-                    if (maxScore > 0.3f)
+                    if (maxScore > _confidenceThreshold)
                     {
                         var x_center = outputTensor[0, 0, i];
                         var y_center = outputTensor[0, 1, i];
@@ -128,6 +129,11 @@ namespace PyroSentryAI.Services.Implementations
         public void Dispose()
         {
             _session?.Dispose();
+        }
+
+        public void SetConfidenceThreshold(float newThreshold)
+        {
+            _confidenceThreshold = newThreshold;
         }
     }
 }
