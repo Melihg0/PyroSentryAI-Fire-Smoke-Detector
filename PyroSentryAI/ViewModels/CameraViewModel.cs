@@ -1,44 +1,37 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using LibVLCSharp.Shared;
 using PyroSentryAI.Messages;
 using PyroSentryAI.Models;
 using PyroSentryAI.Services.Interfaces;
-using SixLabors.ImageSharp;
+using PyroSentryAI.Services.Video;
 using SixLabors.ImageSharp.PixelFormats;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace PyroSentryAI.ViewModels
 {
     public partial class CameraViewModel : ObservableObject
     {
+        private const int CaptureWidth = 640;
+        private const int CaptureHeight = 480;
+
         public TblCamera cameraModel { get; }
         private readonly IAIAnalysisService _aiAnalysisService;
         private readonly IMessenger _messenger;
         private readonly LibVLC _vlcEngine;
+        private VideoFrameGrabber? _frameGrabber;
 
+        public int CameraId => cameraModel.CameraId;
 
-        public int CameraId
-        {
-            get
-            {
-                return cameraModel.CameraId;
-            }
-        }
+        public string CameraName => cameraModel.CameraName;
 
-        public string CameraName
-        {
-            get
-            {
-                return cameraModel.CameraName;
-            }
-        }
-
-        public MediaPlayer MediaPlayer { get; private set; }
+        public MediaPlayer? MediaPlayer { get; private set; }
 
 
         [ObservableProperty]
@@ -50,8 +43,9 @@ namespace PyroSentryAI.ViewModels
         private bool _isActive;
         [ObservableProperty]
         private bool _isInAlarmState;
-        private CancellationTokenSource _analysisCts;
+        private CancellationTokenSource? _analysisCts;
         private volatile int _targetCycleTimeMs;
+
         public CameraViewModel(TblCamera camera, IAIAnalysisService aiAnalysisService, IMessenger messenger, LibVLC vlcEngine, bool initializePlayer = true)
         {
             cameraModel = camera;
@@ -59,7 +53,7 @@ namespace PyroSentryAI.ViewModels
             _aiAnalysisService = aiAnalysisService;
             _messenger = messenger;
             _vlcEngine = vlcEngine;
-            // Başlangıçta analiz çalışmıyor olacak ve video oynatılacak.
+
             if (initializePlayer)
             {
                 InitializeAndPlay();
@@ -77,6 +71,8 @@ namespace PyroSentryAI.ViewModels
             // App.xaml.cs'de oluşturacağımız ana VLC motorunu kullanarak...
             var media = new Media(_vlcEngine, new Uri(cameraModel.Rtspurl));
             this.MediaPlayer = new MediaPlayer(media);
+            _frameGrabber = new VideoFrameGrabber(CaptureWidth, CaptureHeight);
+            _frameGrabber.Attach(this.MediaPlayer);
 
             // Videoyu hemen oynatmaya başla.
             MediaPlayer.Play();
@@ -89,6 +85,7 @@ namespace PyroSentryAI.ViewModels
             MediaPlayer?.Stop();
             // Sonra kullandığı tüm kaynakları hafızadan temizle.
             MediaPlayer?.Dispose();
+            _frameGrabber?.Dispose();
         }
 
         public void StartAnalysis(int initialFps)
@@ -97,9 +94,13 @@ namespace PyroSentryAI.ViewModels
             {
                 return;
             }
+            if (MediaPlayer == null || _frameGrabber == null)
+            {
+                return;
+            }
             IsAnalysisActive = true;
             _analysisCts = new CancellationTokenSource();
-            var token = _analysisCts.Token; //Telsiz Mantıgı
+            var token = _analysisCts.Token; //Telsiz Mantığı
             _targetCycleTimeMs = 1000 / initialFps;
             Task.Run(async () =>
             {
@@ -110,48 +111,32 @@ namespace PyroSentryAI.ViewModels
                     try
                     {
                         stopwatch.Restart();
-                        Image<Rgb24> image = null; // Görüntüyü tutacak değişken, başlangıçta boş.
-                        string tempSnapshotPath = Path.GetTempFileName() + ".png";
-                        MediaPlayer.TakeSnapshot(0, tempSnapshotPath, 0, 0);//vlc kutuphanesi (video_akış_numarası, dosya_yolu, genişlik, yükseklik)
-                        try                                                 //0 orjinal bırak demek burada 3. 4. kısımda
+
+                        if (!_frameGrabber.TryGetFrame(out var image) || image == null)
                         {
-                            if (File.Exists(tempSnapshotPath))
-                            {
-                                image = Image.Load<Rgb24>(tempSnapshotPath);
-                            }
-                        }
-                        finally
-                        {
-                            // 3. Ne olursa olsun, dosyayı diskten sil.
-                            if (File.Exists(tempSnapshotPath))
-                            {
-                                File.Delete(tempSnapshotPath);
-                            }
+                            await Task.Delay(30, token);
+                            continue;
                         }
 
-                        if (image != null)
+                        using (image)
                         {
-                            using (image)
-                            {
-                                var detections = await _aiAnalysisService.DetectObjectsAsync(image);
-                                bool isDetectedNow = detections.Any();
-                                // Eğer 'detections' listesinin içinde en az bir eleman varsa (.Any()),
-                                // IsObjectDetected özelliğini 'true' yap, yoksa 'false' yap.
+                            var detections = await _aiAnalysisService.DetectObjectsAsync(image);
+                            bool isDetectedNow = detections.Any();
 
-                                if (IsObjectDetected != isDetectedNow)
+                            if (IsObjectDetected != isDetectedNow)
+                            {
+                                var labels = isDetectedNow
+                                    ? detections.Select(d => d.Label).ToList()
+                                    : new List<string>();
+
+                                await Application.Current.Dispatcher.InvokeAsync(() =>
                                 {
                                     IsObjectDetected = isDetectedNow;
-                                    var labels = new List<string>();
-                                    if (isDetectedNow)
-                                    {
-                                        // Tespit edilen nesnelerin etiketlerini listeye ekle.
-                                        labels = detections.Select(d => d.Label).ToList();
-                                    }
-
                                     _messenger.Send(new AlarmStateChangedMessage(this.CameraId, this.CameraName, labels));
-                                }
+                                });
                             }
                         }
+
                         stopwatch.Stop();
                         long elapsedMs = stopwatch.ElapsedMilliseconds;
                         long delay = _targetCycleTimeMs - elapsedMs;
@@ -197,4 +182,3 @@ namespace PyroSentryAI.ViewModels
         }
     }
 }
-
