@@ -1,39 +1,47 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using PyroSentryAI.Models;
 using PyroSentryAI.Services.Interfaces;
+using PyroSentryAI.Services.Security;
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 
 namespace PyroSentryAI.Services.Implementations
 {
     public class AuthenticationService : IAuthenticationService
     {
-        private readonly PyroSentryAiDbContext _context; //(veritabanı bağlantısı)
+        private readonly IDbContextFactory<PyroSentryAiDbContext> _contextFactory;
 
-        public AuthenticationService(PyroSentryAiDbContext context)
+        public AuthenticationService(IDbContextFactory<PyroSentryAiDbContext> contextFactory)
         {
-            _context = context;
+            _contextFactory = contextFactory;
         }
+
         public async Task<bool> AuthenticateAsync(string username, string password)
         {
-            var user = await _context.TblUsers.FirstOrDefaultAsync(u => u.Username == username);
-            
-            if (user == null)
+            await using var context = await _contextFactory.CreateDbContextAsync();
+            var user = await context.TblUsers.FirstOrDefaultAsync(u => u.Username == username);
+
+            if (user == null || string.IsNullOrWhiteSpace(user.PasswordHash))
             {
                 return false;
             }
 
-            // veritabanındaki 'user.PasswordHash' ile bu hash'ler karşılaştırılır. Şimdilik yapının çalışması için basit kontrol yapıyoruz.
-            if (user.PasswordHash == password) // Burayı daha sonra yapıcaz.
+            if (PasswordHasher.Verify(password, user.PasswordHash))
             {
                 return true;
             }
 
-            return false; //şifre yanlış
+            // Legacy düz metin destekle ve başarılı girişte PBKDF2'ye yükselt
+            if (!PasswordHasher.IsSupportedHash(user.PasswordHash) &&
+                string.Equals(user.PasswordHash, password, StringComparison.Ordinal))
+            {
+                user.PasswordHash = PasswordHasher.Hash(password);
+                await context.SaveChangesAsync();
+                return true;
+            }
 
+            return false;
         }
     }
 }
