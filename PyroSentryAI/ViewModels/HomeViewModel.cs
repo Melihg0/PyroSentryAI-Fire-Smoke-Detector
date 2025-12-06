@@ -23,6 +23,11 @@ namespace PyroSentryAI.ViewModels
         private readonly ICameraViewModelFactory _cameraFactory;
         private readonly DispatcherTimer _alarmCooldownTimer;
         private Models.TblSetting _currentSettings;
+        private readonly Models.TblSetting _fallbackSettings = new Models.TblSetting
+        {
+            AnalysisFps = 1,
+            ConfidenceThreshold = 0.3m
+        };
 
         [ObservableProperty]
         private bool _isGlobalAlarmActive;
@@ -74,11 +79,9 @@ namespace PyroSentryAI.ViewModels
                             }
                             var cameraVM = _cameraFactory.Create(updatedCamera);
                             Cameras.Add(cameraVM);
-                            if (_currentSettings == null)
-                            {
-                                _currentSettings = await _dbService.GetSettingsAsync();
-                            }
+                            await EnsureSettingsAsync();
                             cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
+                            cameraVM.UpdateAnalysisSettings(_currentSettings.AnalysisFps, _currentSettings.ConfidenceThreshold);
                         }
                     }
                 }
@@ -104,11 +107,9 @@ namespace PyroSentryAI.ViewModels
                     var cameraVM = _cameraFactory.Create(newCamera);
                     {
                         Cameras.Add(cameraVM);
-                        if (_currentSettings == null)
-                        {
-                            _currentSettings = await _dbService.GetSettingsAsync();
-                        }
+                        await EnsureSettingsAsync();
                         cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
+                        cameraVM.UpdateAnalysisSettings(_currentSettings.AnalysisFps, _currentSettings.ConfidenceThreshold);
                     }
                 }
                 catch (Exception ex)
@@ -178,7 +179,7 @@ namespace PyroSentryAI.ViewModels
         {
             try
             {
-                _currentSettings = await _dbService.GetSettingsAsync();
+                await EnsureSettingsAsync();
                 var activeCamerasFromDb = await _dbService.GetActiveCamerasAsync();
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
@@ -194,6 +195,7 @@ namespace PyroSentryAI.ViewModels
                             var cameraVM = _cameraFactory.Create(dbCamera);
                             Cameras.Add(cameraVM);
                             cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
+                            cameraVM.UpdateAnalysisSettings(_currentSettings.AnalysisFps, _currentSettings.ConfidenceThreshold);
                         }
                         catch (Exception ex)
                         {
@@ -231,7 +233,22 @@ namespace PyroSentryAI.ViewModels
             {
                 cameraVM.UpdateAnalysisSettings(message.NewAnalysisFps, message.NewConfidenceThreshold);
             }
+
+            _currentSettings = new Models.TblSetting
+            {
+                AnalysisFps = message.NewAnalysisFps,
+                ConfidenceThreshold = message.NewConfidenceThreshold
+            };
+        }
+
+        private async Task EnsureSettingsAsync()
+        {
+            if (_currentSettings != null)
+            {
+                return;
+            }
+
+            _currentSettings = await _dbService.GetSettingsAsync() ?? _fallbackSettings;
         }
     }
 }
-
