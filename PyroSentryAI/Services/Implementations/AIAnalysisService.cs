@@ -1,5 +1,8 @@
-﻿using Microsoft.ML.OnnxRuntime;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
+using PyroSentryAI.Services.Configuration;
 using PyroSentryAI.Services.Interfaces;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -7,11 +10,7 @@ using SixLabors.ImageSharp.Processing;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
-using System.Diagnostics;
-
-
 
 namespace PyroSentryAI.Services.Implementations
 {
@@ -20,27 +19,37 @@ namespace PyroSentryAI.Services.Implementations
         private readonly InferenceSession _session;
         private readonly string _modelPath;
         private readonly string[] _classLabels = new string[] { "smoke", "fire" };
-        private volatile float _confidenceThreshold = 0.3f;
-        public AIAnalysisService()
+        private volatile float _confidenceThreshold;
+        private readonly ILogger<AIAnalysisService> _logger;
+
+        public AIAnalysisService(IOptions<AppSettings> options, ILogger<AIAnalysisService> logger)
         {
+            _logger = logger;
+            var settings = options.Value ?? new AppSettings();
+            _confidenceThreshold = (float)settings.DefaultConfidenceThreshold;
+            _modelPath = ResolveModelPath(settings.ModelPath);
+
             try
             {
-                _modelPath = System.IO.Path.Combine(AppContext.BaseDirectory, "best.onnx");
                 var sessionOptions = new SessionOptions();
-                sessionOptions.AppendExecutionProvider_CUDA(0);
+                if (settings.UseGpu)
+                {
+                    sessionOptions.AppendExecutionProvider_CUDA(0);
+                    _logger.LogInformation("AIAnalysisService initializing with GPU (CUDA) at path {ModelPath}", _modelPath);
+                }
+                else
+                {
+                    _logger.LogInformation("AIAnalysisService initializing with CPU at path {ModelPath}", _modelPath);
+                }
                 _session = new InferenceSession(_modelPath, sessionOptions);
-                System.Diagnostics.Debug.WriteLine("✅ AI Analysis Service started successfully on GPU (CUDA).");
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"❌❌❌ AI Analysis Service failed to start on GPU (CUDA): {ex.Message} ❌❌❌");
+                _logger.LogWarning(ex, "GPU başlatılamadı; CPU ile devam ediliyor. Model: {ModelPath}", _modelPath);
                 var cpuSessionOptions = new SessionOptions
                 {
-                    // Paralel işlem sayısını sistemin işlemci çekirdek sayısına göre ayarlar.
                     IntraOpNumThreads = Environment.ProcessorCount,
-                    // Modelin içindeki operasyonların nasıl paralelleştirileceğini optimize eder.
                     ExecutionMode = ExecutionMode.ORT_PARALLEL,
-                    // Model yüklenirken yapılabilecek tüm optimizasyonları etkinleştirir.
                     GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
                 };
                 _session = new InferenceSession(_modelPath, cpuSessionOptions);
@@ -134,6 +143,18 @@ namespace PyroSentryAI.Services.Implementations
         public void SetConfidenceThreshold(float newThreshold)
         {
             _confidenceThreshold = newThreshold;
+        }
+
+        private string ResolveModelPath(string? configuredPath)
+        {
+            if (!string.IsNullOrWhiteSpace(configuredPath))
+            {
+                return System.IO.Path.IsPathRooted(configuredPath)
+                    ? configuredPath
+                    : System.IO.Path.Combine(AppContext.BaseDirectory, configuredPath);
+            }
+
+            return System.IO.Path.Combine(AppContext.BaseDirectory, "best.onnx");
         }
     }
 }

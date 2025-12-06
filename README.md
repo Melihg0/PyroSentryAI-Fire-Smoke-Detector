@@ -12,6 +12,7 @@ PyroSentryAI, WPF tabanlı bir yangın/duman tespit istemcisidir. RTSP kameralar
 
 ## Başlangıç
 1) `appsettings.json` içindeki `DefaultConnection` için geçerli SQL Server bağlantı dizesi sağlayın.
+2) `AppSettings` bölümünde `ModelPath`, `UseGpu`, `DefaultAnalysisFps` ve `DefaultConfidenceThreshold` değerlerini ortamınıza göre ayarlayın.
 2) `best.onnx` ve medya/ikon dosyalarının proje çıktısına kopyalandığından emin olun (csproj CopyToOutput ayarı mevcut).
 3) `dotnet restore` ve `dotnet build` komutlarıyla projeyi derleyin.
 4) Çalıştırdığınızda önce `LoginView`, ardından `MainView` açılır; aktif kameralar yüklenir ve analiz başlar.

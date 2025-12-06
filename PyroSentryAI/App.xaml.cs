@@ -1,17 +1,18 @@
-﻿using CommunityToolkit.Mvvm.Messaging;
+using CommunityToolkit.Mvvm.Messaging;
 using LibVLCSharp.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using PyroSentryAI.Models; // DbContext'imiz bu namespace içinde
+using PyroSentryAI.Services.Configuration;
 using PyroSentryAI.Services.Implementations;
 using PyroSentryAI.Services.Interfaces;
-using PyroSentryAI.ViewModels; 
-using PyroSentryAI.Views; 
-using System.Configuration;
-using System.Data;
+using PyroSentryAI.ViewModels;
+using PyroSentryAI.Views;
+using System;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace PyroSentryAI
 {
@@ -24,17 +25,17 @@ namespace PyroSentryAI
         public App()
         {
             Core.Initialize();
-          
-           
-            //Genel Müdürün hazır olan el kitabına ConfigureServices((context, services) services parametresi ile personelleri ve görevlerini yazar.
-            //DI Container'ını oluşturur ve yapılandırır.
-            AppHost = Host.CreateDefaultBuilder().ConfigureServices((context, services) => {
+            this.DispatcherUnhandledException += OnDispatcherUnhandledException;
 
+            AppHost = Host.CreateDefaultBuilder().ConfigureServices((context, services) =>
+            {
                 string connectionString = context.Configuration.GetConnectionString("DefaultConnection");
                 if (string.IsNullOrWhiteSpace(connectionString))
                 {
                     throw new InvalidOperationException("DefaultConnection bulunamadı. Lütfen appsettings.json veya çevre değişkenlerinde geçerli bir connection string tanımlayın.");
                 }
+
+                services.Configure<AppSettings>(context.Configuration.GetSection("AppSettings"));
                 services.AddDbContextFactory<PyroSentryAiDbContext>(options =>
                 {
                     options.UseSqlServer(connectionString, sql =>
@@ -46,37 +47,38 @@ namespace PyroSentryAI
                 var vlcOptions = new string[] { "--no-osd", "--no-snapshot-preview" };
                 services.AddSingleton(new LibVLC(vlcOptions));
 
-                //Singleton tek bir örneği kullanmasını sağlar. Yani uygulama boyunca tek bir AuthenticationService örneği olacak.
                 services.AddScoped<IAuthenticationService, AuthenticationService>();
                 services.AddSingleton<IAIAnalysisService, AIAnalysisService>();
                 services.AddScoped<IDatabaseService, DatabaseService>();
                 services.AddSingleton<ICameraViewModelFactory, CameraViewModelFactory>();
-                //Singleton bir servis kendisinden daha kısa ömürlü olan servislere bagımlı olamaz o yuzden scoped kullandık. burada 
-                //ViewModel'leri ve view'leri tanıt
+
                 services.AddTransient<LoginViewModel>();
                 services.AddTransient<MainViewModel>();
                 services.AddTransient<HomeViewModel>();
                 services.AddTransient<LogsViewModel>();
                 services.AddTransient<SettingsViewModel>();
-                
 
                 services.AddTransient<LoginView>();
                 services.AddTransient<MainView>();
-                //DataTemplate yapısı ile yukardaki 3 ViewModel'in hangi View ile eşleşeceğini belirlenir.Bu iş xaml dünyasında olur.
-                //Viewdan ViewModele olsaydı burada c# ile temsil ederdik.
-                services.AddSingleton<IMessenger>(WeakReferenceMessenger.Default); //WeakReferenceMessenger, ViewModel'ler arasında mesajlaşmayı sağlar.
-                services.AddSingleton<IServiceProvider>(sp => sp); //Burası artık bağımsızlıgında bağımsızlıgı kımse AppHost.Services'e bağımlı degıl artık.
+
+                services.AddSingleton<IMessenger>(WeakReferenceMessenger.Default);
+                services.AddSingleton<IServiceProvider>(sp => sp);
             })
                 .Build();
         }
-        //Override ile ata sınıfı ezdik.
+
         protected override async void OnStartup(StartupEventArgs e)
         {
             await AppHost!.StartAsync();
-            var startupForm = AppHost.Services.GetRequiredService<LoginView>();//komi
+            var startupForm = AppHost.Services.GetRequiredService<LoginView>();
             startupForm.Show();
             base.OnStartup(e);
-            //ezilmemiş halinide base ile çalıştırdık. sağlama aldık
+        }
+
+        private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+        {
+            MessageBox.Show($"Beklenmeyen bir hata oluştu: {e.Exception.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+            e.Handled = true;
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -97,5 +99,4 @@ namespace PyroSentryAI
             base.OnExit(e);
         }
     }
-    
 }
