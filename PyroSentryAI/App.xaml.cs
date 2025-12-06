@@ -31,16 +31,23 @@ namespace PyroSentryAI
             AppHost = Host.CreateDefaultBuilder().ConfigureServices((context, services) => {
 
                 string connectionString = context.Configuration.GetConnectionString("DefaultConnection");
+                if (string.IsNullOrWhiteSpace(connectionString))
+                {
+                    throw new InvalidOperationException("DefaultConnection bulunamadı. Lütfen appsettings.json veya çevre değişkenlerinde geçerli bir connection string tanımlayın.");
+                }
                 services.AddDbContextFactory<PyroSentryAiDbContext>(options =>
                 {
-                    options.UseSqlServer(connectionString);
+                    options.UseSqlServer(connectionString, sql =>
+                    {
+                        sql.EnableRetryOnFailure();
+                    });
                 });
 
                 var vlcOptions = new string[] { "--no-osd", "--no-snapshot-preview" };
                 services.AddSingleton(new LibVLC(vlcOptions));
 
                 //Singleton tek bir örneği kullanmasını sağlar. Yani uygulama boyunca tek bir AuthenticationService örneği olacak.
-                services.AddSingleton<IAuthenticationService, AuthenticationService>();
+                services.AddScoped<IAuthenticationService, AuthenticationService>();
                 services.AddSingleton<IAIAnalysisService, AIAnalysisService>();
                 services.AddScoped<IDatabaseService, DatabaseService>();
                 services.AddSingleton<ICameraViewModelFactory, CameraViewModelFactory>();
@@ -71,7 +78,24 @@ namespace PyroSentryAI
             base.OnStartup(e);
             //ezilmemiş halinide base ile çalıştırdık. sağlama aldık
         }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            if (AppHost != null)
+            {
+                AppHost.StopAsync().GetAwaiter().GetResult();
+                if (AppHost is IAsyncDisposable asyncDisposable)
+                {
+                    asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+                else
+                {
+                    AppHost.Dispose();
+                }
+            }
+
+            base.OnExit(e);
+        }
     }
     
 }
-
