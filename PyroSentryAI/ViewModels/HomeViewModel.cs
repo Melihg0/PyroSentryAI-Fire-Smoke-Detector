@@ -45,7 +45,7 @@ namespace PyroSentryAI.ViewModels
 
             _alarmCooldownTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(5)
+                Interval = TimeSpan.FromSeconds(VideoConstants.AlarmCooldownSeconds)
             };
             _alarmCooldownTimer.Tick += OnAlarmCooldownFinished;
         }
@@ -70,9 +70,10 @@ namespace PyroSentryAI.ViewModels
                     {
                         if (existingCameraVM == null)
                         {
-                            if (!Uri.IsWellFormedUriString(updatedCamera.Rtspurl, UriKind.Absolute))
+                            if (!ConfigurationValidator.IsValidRtspUrl(updatedCamera.Rtspurl, updatedCamera.CameraName))
                             {
-                                throw new ArgumentException($"Geçersiz RTSP adresi: '{updatedCamera.Rtspurl}'");
+                                throw new ArgumentException(
+                                    ConfigurationValidator.GetRtspValidationMessage(updatedCamera.Rtspurl, updatedCamera.CameraName));
                             }
                             var cameraVM = _cameraFactory.Create(updatedCamera);
                             Cameras.Add(cameraVM);
@@ -179,9 +180,10 @@ namespace PyroSentryAI.ViewModels
                     {
                         try
                         {
-                            if (!Uri.IsWellFormedUriString(dbCamera.Rtspurl, UriKind.Absolute))
+                            if (!ConfigurationValidator.IsValidRtspUrl(dbCamera.Rtspurl, dbCamera.CameraName))
                             {
-                                throw new ArgumentException($"Veritabanından gelen geçersiz RTSP adresi: '{dbCamera.Rtspurl}'");
+                                throw new ArgumentException(
+                                    ConfigurationValidator.GetRtspValidationMessage(dbCamera.Rtspurl, dbCamera.CameraName));
                             }
                             var cameraVM = _cameraFactory.Create(dbCamera);
                             Cameras.Add(cameraVM);

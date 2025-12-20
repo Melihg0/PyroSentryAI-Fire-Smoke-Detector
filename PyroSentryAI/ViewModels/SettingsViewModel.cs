@@ -162,9 +162,9 @@ namespace PyroSentryAI.ViewModels
 
                 return;
             }
-            if (!Uri.IsWellFormedUriString(NewCameraRtspUrl, UriKind.Absolute))
+            if (!ConfigurationValidator.IsValidRtspUrl(NewCameraRtspUrl, NewCameraName))
             {
-                CameraErrorMessage = "Lütfen geçerli bir RTSP adresi girin (örn: rtsp://...).";
+                CameraErrorMessage = ConfigurationValidator.GetRtspValidationMessage(NewCameraRtspUrl, NewCameraName);
                 HasCameraError = true;
                 return; 
             }

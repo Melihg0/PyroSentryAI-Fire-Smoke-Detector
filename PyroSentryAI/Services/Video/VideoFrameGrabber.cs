@@ -22,7 +22,7 @@ namespace PyroSentryAI.Services.Video
         {
             _width = width;
             _height = height;
-            _pitch = width * 4; // RV32 format: 4 bytes per pixel
+            _pitch = width * VideoConstants.BytesPerPixel;
             _buffer = new byte[_pitch * _height];
             _bufferHandle = GCHandle.Alloc(_buffer, GCHandleType.Pinned);
             _bufferPtr = _bufferHandle.AddrOfPinnedObject();
@@ -30,7 +30,7 @@ namespace PyroSentryAI.Services.Video
 
         public void Attach(MediaPlayer mediaPlayer)
         {
-            mediaPlayer.SetVideoFormat("RV32", (uint)_width, (uint)_height, (uint)_pitch);
+            mediaPlayer.SetVideoFormat(VideoConstants.VideoFormat, (uint)_width, (uint)_height, (uint)_pitch);
             mediaPlayer.SetVideoCallbacks(LockCallback, null, DisplayCallback);
         }
 

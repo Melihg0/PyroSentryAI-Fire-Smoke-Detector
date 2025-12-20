@@ -30,10 +30,10 @@ namespace PyroSentryAI
             AppHost = Host.CreateDefaultBuilder().ConfigureServices((context, services) =>
             {
                 string connectionString = context.Configuration.GetConnectionString("DefaultConnection");
-                if (string.IsNullOrWhiteSpace(connectionString))
-                {
-                    throw new InvalidOperationException("DefaultConnection bulunamadı. Lütfen appsettings.json veya çevre değişkenlerinde geçerli bir connection string tanımlayın.");
-                }
+                var appSettings = context.Configuration.GetSection("AppSettings").Get<AppSettings>();
+
+                // Validate configuration at startup to fail fast with clear error messages
+                ConfigurationValidator.ValidateStartupConfiguration(connectionString, appSettings);
 
                 services.Configure<AppSettings>(context.Configuration.GetSection("AppSettings"));
                 services.AddDbContextFactory<PyroSentryAiDbContext>(options =>

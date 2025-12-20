@@ -18,9 +18,6 @@ namespace PyroSentryAI.ViewModels
 {
     public partial class CameraViewModel : ObservableObject
     {
-        private const int CaptureWidth = 640;
-        private const int CaptureHeight = 480;
-
         public TblCamera cameraModel { get; }
         private readonly IAIAnalysisService _aiAnalysisService;
         private readonly IMessenger _messenger;
@@ -62,16 +59,16 @@ namespace PyroSentryAI.ViewModels
         }
         private void InitializeAndPlay()
         {
-            if (string.IsNullOrWhiteSpace(cameraModel.Rtspurl) || !Uri.IsWellFormedUriString(cameraModel.Rtspurl, UriKind.Absolute))
+            if (!ConfigurationValidator.IsValidRtspUrl(cameraModel.Rtspurl, cameraModel.CameraName))
             {
-                //URI (Uniform Resource Identifier),standart adres formatıdır. rtsp:// gibi bir adres bekliyoruz.
+                Debug.WriteLine(ConfigurationValidator.GetRtspValidationMessage(cameraModel.Rtspurl, cameraModel.CameraName));
                 return;
             }
 
             // App.xaml.cs'de oluşturacağımız ana VLC motorunu kullanarak...
             var media = new Media(_vlcEngine, new Uri(cameraModel.Rtspurl));
             this.MediaPlayer = new MediaPlayer(media);
-            _frameGrabber = new VideoFrameGrabber(CaptureWidth, CaptureHeight);
+            _frameGrabber = new VideoFrameGrabber(VideoConstants.CaptureWidth, VideoConstants.CaptureHeight);
             _frameGrabber.Attach(this.MediaPlayer);
 
             // Videoyu hemen oynatmaya başla.
@@ -98,6 +95,14 @@ namespace PyroSentryAI.ViewModels
             {
                 return;
             }
+
+            // Validate FPS is within acceptable range
+            if (initialFps < VideoConstants.MinAnalysisFps || initialFps > VideoConstants.MaxAnalysisFps)
+            {
+                Debug.WriteLine($"Camera {CameraName}: FPS {initialFps} is outside valid range [{VideoConstants.MinAnalysisFps}, {VideoConstants.MaxAnalysisFps}]. Clamping.");
+                initialFps = Math.Clamp(initialFps, VideoConstants.MinAnalysisFps, VideoConstants.MaxAnalysisFps);
+            }
+
             IsAnalysisActive = true;
             _analysisCts = new CancellationTokenSource();
             var token = _analysisCts.Token; //Telsiz Mantığı
@@ -114,7 +119,7 @@ namespace PyroSentryAI.ViewModels
 
                         if (!_frameGrabber.TryGetFrame(out var image) || image == null)
                         {
-                            await Task.Delay(30, token);
+                            await Task.Delay(VideoConstants.NoFrameDelayMs, token);
                             continue;
                         }
 
@@ -175,6 +180,13 @@ namespace PyroSentryAI.ViewModels
         }
         public void UpdateAnalysisSettings(int newFps, decimal newConfidence)
         {
+            // Validate and clamp FPS to acceptable range
+            if (newFps < VideoConstants.MinAnalysisFps || newFps > VideoConstants.MaxAnalysisFps)
+            {
+                Debug.WriteLine($"Camera {CameraName}: Attempted to set FPS to {newFps}, clamping to valid range.");
+                newFps = Math.Clamp(newFps, VideoConstants.MinAnalysisFps, VideoConstants.MaxAnalysisFps);
+            }
+
             // Yeni FPS'e göre milisaniye cinsinden yeni bekleme süresini hesapla ve ayarla 
             _targetCycleTimeMs = 1000 / newFps;
             // Yeni güven eşiğini AI servisine bildir
