@@ -95,6 +95,10 @@ namespace PyroSentryAI.ViewModels
                 MessageBox.Show($"Uygulama verileri yüklenemedi: {ex.Message}", "Kritik Hata", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+        /// <summary>
+        /// Validates and saves analysis settings to database.
+        /// Broadcasts changes to all active cameras via messenger.
+        /// </summary>
         [RelayCommand]
         private async Task SaveSettingsAsync()
         {
@@ -106,22 +110,19 @@ namespace PyroSentryAI.ViewModels
                 HasSettingsError = true;
                 return;
             }
-            ConfidenceThreshold = ConfidenceThreshold.Replace(',', '.');
-            decimal parsedConfidence;
-            if (!decimal.TryParse(ConfidenceThreshold,
-                          System.Globalization.NumberStyles.Any,
-                          System.Globalization.CultureInfo.InvariantCulture,
-                          out parsedConfidence))
+
+            if (!InputParser.TryParseDecimalInvariant(ConfidenceThreshold, out decimal parsedConfidence))
             {
                 SettingsErrorMessage = "Hata: Güven Eşiği alanına geçerli bir sayı girin (örn: 0.75).";
                 HasSettingsError = true;
                 return;
             }
-           if(parsedConfidence < 0 || parsedConfidence > 1)
+
+            if (parsedConfidence < 0 || parsedConfidence > 1)
             {
                 SettingsErrorMessage = "Hata: Güven Eşiği 0 ile 1 arasında bir değer olmalıdır.";
                 HasSettingsError = true;
-                return; // İşlemi durdur
+                return;
             }
 
             try
@@ -132,13 +133,14 @@ namespace PyroSentryAI.ViewModels
                     settingsToUpdate.ConfidenceThreshold = parsedConfidence;
                     settingsToUpdate.AnalysisFps = this.AnalysisFps;
 
-                    // Değiştirilmiş nesneyi, artık zorla güncelleme yapacak olan servise yolla
+                    // Persist changes to database
                     await _dbService.UpdateSettingsAsync(settingsToUpdate);
 
+                    // Broadcast to all active cameras via messenger
                     _messenger.Send(new SettingsChangedMessage(settingsToUpdate.AnalysisFps, settingsToUpdate.ConfidenceThreshold));
+                    
                     MessageBox.Show("Ayarlar başarıyla kaydedildi.", "Bilgi", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
-                
                 else
                 {
                     MessageBox.Show("Hata: Ayarlar veritabanında bulunamadı. Güncelleme yapılamadı.", "Veritabanı Hatası", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -162,9 +164,9 @@ namespace PyroSentryAI.ViewModels
 
                 return;
             }
-            if (!Uri.IsWellFormedUriString(NewCameraRtspUrl, UriKind.Absolute))
+            if (!ConfigurationValidator.IsValidRtspUrl(NewCameraRtspUrl, NewCameraName))
             {
-                CameraErrorMessage = "Lütfen geçerli bir RTSP adresi girin (örn: rtsp://...).";
+                CameraErrorMessage = ConfigurationValidator.GetRtspValidationMessage(NewCameraRtspUrl, NewCameraName);
                 HasCameraError = true;
                 return; 
             }
@@ -199,28 +201,34 @@ namespace PyroSentryAI.ViewModels
             }
         }
 
+        /// <summary>
+        /// Toggles camera active/inactive status.
+        /// Updates database and broadcasts change via messenger.
+        /// </summary>
         [RelayCommand]
-        private async Task ToggleCameraStatusAsync(CameraViewModel cameraVM ) // Parametre olarak tıklanan kamera gelir
+        private async Task ToggleCameraStatusAsync(CameraViewModel cameraVM)
         {
-            
             if (cameraVM == null)
-                {
-                    return;
-                }
+            {
+                return;
+            }
+
             try
             {
+                // Toggle status
                 cameraVM.IsActive = !cameraVM.IsActive;
                 cameraVM.cameraModel.IsActive = cameraVM.IsActive;
+                
+                // Persist to database
                 await _dbService.UpdateCameraAsync(cameraVM.cameraModel);
-                // Adım 3: Diğer ekranlara haber ver!
+                
+                // Broadcast change to other views (HomeView will start/stop the camera)
                 _messenger.Send(new CameraStatusChangedMessage(cameraVM.cameraModel));
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Kamera durumu güncellenemedi: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
-                
             }
-           
         }
     }
 }

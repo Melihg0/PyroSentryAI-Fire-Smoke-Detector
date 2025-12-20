@@ -1,22 +1,23 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PyroSentryAI.Models;
 using PyroSentryAI.Services.Interfaces;
-using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
-using System.Windows.Media.Media3D;
+
 namespace PyroSentryAI.Services.Implementations
 {
+    /// <summary>
+    /// Database service implementation using Entity Framework Core.
+    /// Provides clean separation between data access and business logic.
+    /// </summary>
     public class DatabaseService : IDatabaseService
     {
         private readonly IDbContextFactory<PyroSentryAiDbContext> _contextFactory;
 
-
         public DatabaseService(IDbContextFactory<PyroSentryAiDbContext> contextFactory)
         {
-            _contextFactory= contextFactory;
+            _contextFactory = contextFactory;
         }
 
         public async Task<TblSetting> GetSettingsAsync()
@@ -37,14 +38,14 @@ namespace PyroSentryAI.Services.Implementations
 
         public async Task<List<TblCamera>> GetAllVisibleCamerasAsync()
         {
-            //arşiv özelliği geldiğinde  (c => c.IsArchived == false) şartı eklenecek.
+            // Future enhancement: filter by (c => c.IsArchived == false) when archive feature is implemented
             await using var context = await _contextFactory.CreateDbContextAsync();
             return await context.TblCameras.OrderByDescending(c => c.CameraId).ToListAsync();
         }
 
         public async Task<List<TblCamera>> GetActiveCamerasAsync()
         {
-            // (c => c.IsArchived == false) şartı da gelicek.
+            // Future enhancement: add (c => c.IsArchived == false) filter when archive feature is implemented
             await using var context = await _contextFactory.CreateDbContextAsync();
             return await context.TblCameras
                                  .Where(c => c.IsActive == true)
