@@ -1,4 +1,5 @@
 using LibVLCSharp.Shared;
+using PyroSentryAI.Services.Configuration;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using System;

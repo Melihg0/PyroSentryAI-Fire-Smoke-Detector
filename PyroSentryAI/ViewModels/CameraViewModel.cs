@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Messaging;
 using LibVLCSharp.Shared;
 using PyroSentryAI.Messages;
 using PyroSentryAI.Models;
+using PyroSentryAI.Services.Configuration;
 using PyroSentryAI.Services.Interfaces;
 using PyroSentryAI.Services.Video;
 using SixLabors.ImageSharp.PixelFormats;

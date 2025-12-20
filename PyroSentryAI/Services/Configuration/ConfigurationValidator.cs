@@ -35,10 +35,10 @@ namespace PyroSentryAI.Services.Configuration
                     "Model path is not configured. Please specify 'ModelPath' in the AppSettings section of appsettings.json.");
             }
 
-            if (settings.DefaultAnalysisFps < 1 || settings.DefaultAnalysisFps > 30)
+            if (settings.DefaultAnalysisFps < VideoConstants.MinAnalysisFps || settings.DefaultAnalysisFps > VideoConstants.MaxAnalysisFps)
             {
                 throw new InvalidOperationException(
-                    $"DefaultAnalysisFps must be between 1 and 30 (actual: {settings.DefaultAnalysisFps}). " +
+                    $"DefaultAnalysisFps must be between {VideoConstants.MinAnalysisFps} and {VideoConstants.MaxAnalysisFps} (actual: {settings.DefaultAnalysisFps}). " +
                     "Higher values increase CPU/GPU usage and may not improve detection quality.");
             }
 

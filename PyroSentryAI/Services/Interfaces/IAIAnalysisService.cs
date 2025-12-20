@@ -37,7 +37,7 @@ namespace PyroSentryAI.Services.Interfaces
         /// <summary>
         /// Label of the detected threat (e.g., "fire", "smoke").
         /// </summary>
-        public string Label { get; set; } = string.Empty;
+        public required string Label { get; set; }
 
         /// <summary>
         /// Confidence score between 0 and 1, where higher values indicate greater certainty.

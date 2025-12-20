@@ -111,14 +111,7 @@ namespace PyroSentryAI.ViewModels
                 return;
             }
 
-            // Normalize decimal separator (Turkish users may input comma)
-            ConfidenceThreshold = ConfidenceThreshold.Replace(',', '.');
-            
-            decimal parsedConfidence;
-            if (!decimal.TryParse(ConfidenceThreshold,
-                          System.Globalization.NumberStyles.Any,
-                          System.Globalization.CultureInfo.InvariantCulture,
-                          out parsedConfidence))
+            if (!InputParser.TryParseDecimalInvariant(ConfidenceThreshold, out decimal parsedConfidence))
             {
                 SettingsErrorMessage = "Hata: Güven Eşiği alanına geçerli bir sayı girin (örn: 0.75).";
                 HasSettingsError = true;
