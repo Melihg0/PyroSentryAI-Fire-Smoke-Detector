@@ -116,28 +116,34 @@ namespace PyroSentryAI.ViewModels
                 }
             });
         }
+        /// <summary>
+        /// Handles alarm state changes from any camera.
+        /// Updates UI and manages global alarm state with cooldown logic.
+        /// </summary>
         public async void Receive(AlarmStateChangedMessage message)
         {
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
+                // Remove old alarm entries for this camera (detection may have cleared or changed)
+                var oldAlarmsForThisCamera = ActiveAlarmDisplayTexts
+                    .Where(text => text.StartsWith(message.CameraName)).ToList();
 
-            var oldAlarmsForThisCamera = ActiveAlarmDisplayTexts
-                .Where(text => text.StartsWith(message.CameraName)).ToList();
+                foreach (var oldAlarm in oldAlarmsForThisCamera)
+                {
+                    ActiveAlarmDisplayTexts.Remove(oldAlarm);
+                }
 
-            foreach (var oldAlarm in oldAlarmsForThisCamera)
-            {
-                ActiveAlarmDisplayTexts.Remove(oldAlarm);
-            }
-
-            foreach (var label in message.DetectedLabels)
-            {
-                string newAlarmText = $"{message.CameraName} - {label.ToUpper()}";
+                // Add new detections from this camera
+                foreach (var label in message.DetectedLabels)
+                {
+                    string newAlarmText = $"{message.CameraName} - {label.ToUpper()}";
                     if (!ActiveAlarmDisplayTexts.Contains(newAlarmText))
                     {
                         ActiveAlarmDisplayTexts.Add(newAlarmText);
                     }
-
                 }
+
+                // Mark camera as in alarm state if it has active detections
                 if (message.DetectedLabels.Any())
                 {
                     var alarmCamera = Cameras.FirstOrDefault(c => c.CameraId == message.CameraId);
@@ -151,17 +157,20 @@ namespace PyroSentryAI.ViewModels
 
                 if (isAnyAlarmActiveNow)
                 {
+                    // Stop cooldown timer - we have active alarms
                     _alarmCooldownTimer.Stop();
 
+                    // Activate global alarm if not already active
                     if (!IsGlobalAlarmActive)
                     {
                         IsGlobalAlarmActive = true;
                         _messenger.Send(new GlobalAlarmInfoMessage(true, ActiveAlarmDisplayTexts.ToList()));
                     }
-
                 }
                 else
                 {
+                    // No active alarms - start cooldown before clearing global alarm
+                    // This prevents alarm flapping when detections briefly disappear
                     _alarmCooldownTimer.Start();
                 }
             });
@@ -203,14 +212,21 @@ namespace PyroSentryAI.ViewModels
             }
 
         }
+        /// <summary>
+        /// Called after cooldown period expires with no active alarms.
+        /// Clears global alarm state and resets camera visual indicators.
+        /// </summary>
         private void OnAlarmCooldownFinished(object? sender, EventArgs e)
         {
             _alarmCooldownTimer.Stop();
 
+            // Double-check no alarms appeared during cooldown
             if (!ActiveAlarmDisplayTexts.Any())
             {
                 IsGlobalAlarmActive = false;
                 _messenger.Send(new GlobalAlarmInfoMessage(false, new List<string>()));
+                
+                // Clear visual alarm indicators on all cameras
                 foreach (var camVM in Cameras)
                 {
                     camVM.IsInAlarmState = false;
@@ -218,6 +234,10 @@ namespace PyroSentryAI.ViewModels
             }
         }
 
+        /// <summary>
+        /// Handles settings changes broadcast by SettingsViewModel.
+        /// Updates all active cameras with new analysis parameters.
+        /// </summary>
         public void Receive(SettingsChangedMessage message)
         {
             foreach (var cameraVM in Cameras)
@@ -225,6 +245,7 @@ namespace PyroSentryAI.ViewModels
                 cameraVM.UpdateAnalysisSettings(message.NewAnalysisFps, message.NewConfidenceThreshold);
             }
 
+            // Update local settings cache
             _currentSettings = new Models.TblSetting
             {
                 AnalysisFps = message.NewAnalysisFps,
@@ -232,6 +253,10 @@ namespace PyroSentryAI.ViewModels
             };
         }
 
+        /// <summary>
+        /// Ensures settings are loaded before starting camera analysis.
+        /// Uses fallback from appsettings.json if database is not configured.
+        /// </summary>
         private async Task EnsureSettingsAsync()
         {
             if (_currentSettings != null)
