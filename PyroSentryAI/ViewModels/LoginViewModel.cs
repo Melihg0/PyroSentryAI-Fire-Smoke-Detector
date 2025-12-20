@@ -10,22 +10,28 @@ using PyroSentryAI.Services.Interfaces;
 
 namespace PyroSentryAI.ViewModels
 {
+    /// <summary>
+    /// ViewModel for the login screen.
+    /// Handles user authentication with input validation and error messaging.
+    /// </summary>
     public partial class LoginViewModel: ObservableObject
     {
         private readonly IAuthenticationService _authService;
-
         private string _password;
 
-        public event Action LoginSuccess;                    // Giriş başarılı olduğunda tetiklenecek olay tanımlanır.evente abone olan herkes o tetiklendiğinde 
-                                                             //Haberdar olur. Bu olay LoginView'de tetiklenecek.
+        /// <summary>
+        /// Triggered when login succeeds, allowing the view to show the main window.
+        /// </summary>
+        public event Action LoginSuccess;
 
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(LoginasyncCommand))] //_isLoggingIn) değeri her değiştiğinde, git ve LoginasyncCommand isimli komuta özel bir emir gönder.
-                                                                //Emir şu: CanExecute durumunu yeniden kontrol et
+        [NotifyCanExecuteChangedFor(nameof(LoginasyncCommand))]
+        private bool _isLoggingIn;
 
-        private bool _isLoggingIn;                           // Girisde bekleme durumunu belirtir.Butona tekrar tekrar basmayı engeller.
-
-        public bool IsNotLoggingIn => !_isLoggingIn;         //tersini IsNotLoggingIn olarak tanımladık.Bu bir expression-bodied property'dir.
+        /// <summary>
+        /// Inverse of IsLoggingIn for button enabled state binding.
+        /// </summary>
+        public bool IsNotLoggingIn => !_isLoggingIn;
 
 
         [ObservableProperty]
@@ -42,9 +48,13 @@ namespace PyroSentryAI.ViewModels
         {
             _authService = authService;
         }
+
+        /// <summary>
+        /// Called by the view when password changes (passwords shouldn't be bound directly).
+        /// </summary>
         public void SetPassword(string password)
         {
-            _password = password;   // her harf girildiğinde güncellenir.
+            _password = password;
         }
 
         /// <summary>
@@ -67,8 +77,9 @@ namespace PyroSentryAI.ViewModels
                 bool isValid = await _authService.AuthenticateAsync(Username, _password);
                 if (isValid)
                 {
-                    LoginSuccess?.Invoke(); //Invoke() metodu ile LoginSuccess olayını tetikleriz.'?' ile de eğer LoginSuccess olayına abone olan varsa tetiklenmesini sağlarız. 
-                }                           //Eğer hiç kimse abone değilse, hata almayız.Biz '+=' ile abone olmamızı sağladık.
+                    // Trigger event to allow view to show main window
+                    LoginSuccess?.Invoke();
+                }
                 else
                 {
                     HasError = true;
@@ -87,8 +98,8 @@ namespace PyroSentryAI.ViewModels
         }
 
         /// <summary>
-        /// Kullanıcı adı ve şifrenin temel kurallara uygunluğunu kontrol eder.
-        /// Geçerliyse true, değilse false döndürür ve hata mesajını ayarlar.
+        /// Validates input fields before attempting authentication.
+        /// Sets error message and returns false if validation fails.
         /// </summary>
         private bool ValidateInput()
         {

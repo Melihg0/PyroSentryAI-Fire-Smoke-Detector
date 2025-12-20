@@ -1,15 +1,18 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using LibVLCSharp.Shared;
 using PyroSentryAI.Messages;
 using PyroSentryAI.Models;
+using PyroSentryAI.Services.Configuration;
 using PyroSentryAI.Services.Interfaces;
-using SixLabors.ImageSharp;
+using PyroSentryAI.Services.Video;
 using SixLabors.ImageSharp.PixelFormats;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace PyroSentryAI.ViewModels
@@ -20,25 +23,13 @@ namespace PyroSentryAI.ViewModels
         private readonly IAIAnalysisService _aiAnalysisService;
         private readonly IMessenger _messenger;
         private readonly LibVLC _vlcEngine;
+        private VideoFrameGrabber? _frameGrabber;
 
+        public int CameraId => cameraModel.CameraId;
 
-        public int CameraId
-        {
-            get
-            {
-                return cameraModel.CameraId;
-            }
-        }
+        public string CameraName => cameraModel.CameraName;
 
-        public string CameraName
-        {
-            get
-            {
-                return cameraModel.CameraName;
-            }
-        }
-
-        public MediaPlayer MediaPlayer { get; private set; }
+        public MediaPlayer? MediaPlayer { get; private set; }
 
 
         [ObservableProperty]
@@ -50,8 +41,9 @@ namespace PyroSentryAI.ViewModels
         private bool _isActive;
         [ObservableProperty]
         private bool _isInAlarmState;
-        private CancellationTokenSource _analysisCts;
+        private CancellationTokenSource? _analysisCts;
         private volatile int _targetCycleTimeMs;
+
         public CameraViewModel(TblCamera camera, IAIAnalysisService aiAnalysisService, IMessenger messenger, LibVLC vlcEngine, bool initializePlayer = true)
         {
             cameraModel = camera;
@@ -59,99 +51,121 @@ namespace PyroSentryAI.ViewModels
             _aiAnalysisService = aiAnalysisService;
             _messenger = messenger;
             _vlcEngine = vlcEngine;
-            // Başlangıçta analiz çalışmıyor olacak ve video oynatılacak.
+
             if (initializePlayer)
             {
                 InitializeAndPlay();
             }
 
         }
+        /// <summary>
+        /// Initializes and starts video playback from the RTSP stream.
+        /// Returns early if RTSP URL is invalid.
+        /// </summary>
         private void InitializeAndPlay()
         {
-            if (string.IsNullOrWhiteSpace(cameraModel.Rtspurl) || !Uri.IsWellFormedUriString(cameraModel.Rtspurl, UriKind.Absolute))
+            if (!ConfigurationValidator.IsValidRtspUrl(cameraModel.Rtspurl, cameraModel.CameraName))
             {
-                //URI (Uniform Resource Identifier),standart adres formatıdır. rtsp:// gibi bir adres bekliyoruz.
+                Debug.WriteLine(ConfigurationValidator.GetRtspValidationMessage(cameraModel.Rtspurl, cameraModel.CameraName));
                 return;
             }
 
-            // App.xaml.cs'de oluşturacağımız ana VLC motorunu kullanarak...
+            // Create media player with validated RTSP stream
             var media = new Media(_vlcEngine, new Uri(cameraModel.Rtspurl));
             this.MediaPlayer = new MediaPlayer(media);
+            _frameGrabber = new VideoFrameGrabber(VideoConstants.CaptureWidth, VideoConstants.CaptureHeight);
+            _frameGrabber.Attach(this.MediaPlayer);
 
-            // Videoyu hemen oynatmaya başla.
+            // Start video playback immediately
             MediaPlayer.Play();
-
         }
+        /// <summary>
+        /// Cleans up all resources used by this camera view model.
+        /// Must be called before removing the camera from collections.
+        /// </summary>
         public void Cleanup()
         {
             StopAnalysis();
-            // MediaPlayer null değilse, önce videoyu durdur.
-            MediaPlayer?.Stop();
-            // Sonra kullandığı tüm kaynakları hafızadan temizle.
-            MediaPlayer?.Dispose();
+
+            // Stop video playback before disposing
+            if (MediaPlayer != null)
+            {
+                MediaPlayer.Stop();
+                MediaPlayer.Dispose();
+                MediaPlayer = null;
+            }
+
+            // Dispose frame grabber which holds pinned memory
+            if (_frameGrabber != null)
+            {
+                _frameGrabber.Dispose();
+                _frameGrabber = null;
+            }
         }
 
+        /// <summary>
+        /// Starts the continuous analysis loop for this camera.
+        /// Frames are captured at the specified rate and analyzed for threats.
+        /// </summary>
+        /// <param name="initialFps">Target frames per second for analysis (will be clamped to valid range)</param>
         public void StartAnalysis(int initialFps)
         {
             if (IsAnalysisActive)
             {
                 return;
             }
+            if (MediaPlayer == null || _frameGrabber == null)
+            {
+                return;
+            }
+
+            // Validate FPS is within acceptable range
+            if (initialFps < VideoConstants.MinAnalysisFps || initialFps > VideoConstants.MaxAnalysisFps)
+            {
+                Debug.WriteLine($"Camera {CameraName}: FPS {initialFps} is outside valid range [{VideoConstants.MinAnalysisFps}, {VideoConstants.MaxAnalysisFps}]. Clamping.");
+                initialFps = Math.Clamp(initialFps, VideoConstants.MinAnalysisFps, VideoConstants.MaxAnalysisFps);
+            }
+
             IsAnalysisActive = true;
             _analysisCts = new CancellationTokenSource();
-            var token = _analysisCts.Token; //Telsiz Mantıgı
+            var token = _analysisCts.Token;
             _targetCycleTimeMs = 1000 / initialFps;
             Task.Run(async () =>
             {
                 var stopwatch = new Stopwatch();
-                // 5. Sonsuz Devriye Döngüsü: İptal sinyali gelene kadar devam et.
+                
+                // Continuous analysis loop until cancellation is requested
                 while (!token.IsCancellationRequested)
                 {
                     try
                     {
                         stopwatch.Restart();
-                        Image<Rgb24> image = null; // Görüntüyü tutacak değişken, başlangıçta boş.
-                        string tempSnapshotPath = Path.GetTempFileName() + ".png";
-                        MediaPlayer.TakeSnapshot(0, tempSnapshotPath, 0, 0);//vlc kutuphanesi (video_akış_numarası, dosya_yolu, genişlik, yükseklik)
-                        try                                                 //0 orjinal bırak demek burada 3. 4. kısımda
+
+                        if (!_frameGrabber.TryGetFrame(out var image) || image == null)
                         {
-                            if (File.Exists(tempSnapshotPath))
-                            {
-                                image = Image.Load<Rgb24>(tempSnapshotPath);
-                            }
-                        }
-                        finally
-                        {
-                            // 3. Ne olursa olsun, dosyayı diskten sil.
-                            if (File.Exists(tempSnapshotPath))
-                            {
-                                File.Delete(tempSnapshotPath);
-                            }
+                            await Task.Delay(VideoConstants.NoFrameDelayMs, token);
+                            continue;
                         }
 
-                        if (image != null)
+                        using (image)
                         {
-                            using (image)
-                            {
-                                var detections = await _aiAnalysisService.DetectObjectsAsync(image);
-                                bool isDetectedNow = detections.Any();
-                                // Eğer 'detections' listesinin içinde en az bir eleman varsa (.Any()),
-                                // IsObjectDetected özelliğini 'true' yap, yoksa 'false' yap.
+                            var detections = await _aiAnalysisService.DetectObjectsAsync(image);
+                            bool isDetectedNow = detections.Any();
 
-                                if (IsObjectDetected != isDetectedNow)
+                            if (IsObjectDetected != isDetectedNow)
+                            {
+                                var labels = isDetectedNow
+                                    ? detections.Select(d => d.Label).ToList()
+                                    : new List<string>();
+
+                                await Application.Current.Dispatcher.InvokeAsync(() =>
                                 {
                                     IsObjectDetected = isDetectedNow;
-                                    var labels = new List<string>();
-                                    if (isDetectedNow)
-                                    {
-                                        // Tespit edilen nesnelerin etiketlerini listeye ekle.
-                                        labels = detections.Select(d => d.Label).ToList();
-                                    }
-
                                     _messenger.Send(new AlarmStateChangedMessage(this.CameraId, this.CameraName, labels));
-                                }
+                                });
                             }
                         }
+
                         stopwatch.Stop();
                         long elapsedMs = stopwatch.ElapsedMilliseconds;
                         long delay = _targetCycleTimeMs - elapsedMs;
@@ -164,7 +178,7 @@ namespace PyroSentryAI.ViewModels
                     }
                     catch (OperationCanceledException)
                     {
-                        // İptal sinyali gelince bu hatayı alırız.
+                        // Expected when cancellation is requested
                         break;
                     }
                     catch (Exception ex)
@@ -176,25 +190,48 @@ namespace PyroSentryAI.ViewModels
             }, token);
         }
 
+        /// <summary>
+        /// Stops the analysis loop and clears any active alarm state.
+        /// Safe to call multiple times.
+        /// </summary>
         public void StopAnalysis()
         {
-            _analysisCts?.Cancel();
-            _analysisCts?.Dispose();
+            if (_analysisCts != null)
+            {
+                _analysisCts.Cancel();
+                _analysisCts.Dispose();
+                _analysisCts = null;
+            }
+
             IsAnalysisActive = false;
 
+            // Clear alarm state if currently active
             if (IsObjectDetected)
             {
                 IsObjectDetected = false;
                 _messenger.Send(new AlarmStateChangedMessage(this.CameraId, this.CameraName, new List<string>()));
             }
         }
+        /// <summary>
+        /// Updates analysis parameters while the camera is running.
+        /// Changes take effect on the next analysis cycle.
+        /// </summary>
+        /// <param name="newFps">New target frames per second</param>
+        /// <param name="newConfidence">New confidence threshold (0-1)</param>
         public void UpdateAnalysisSettings(int newFps, decimal newConfidence)
         {
-            // Yeni FPS'e göre milisaniye cinsinden yeni bekleme süresini hesapla ve ayarla 
+            // Validate and clamp FPS to acceptable range
+            if (newFps < VideoConstants.MinAnalysisFps || newFps > VideoConstants.MaxAnalysisFps)
+            {
+                Debug.WriteLine($"Camera {CameraName}: Attempted to set FPS to {newFps}, clamping to valid range.");
+                newFps = Math.Clamp(newFps, VideoConstants.MinAnalysisFps, VideoConstants.MaxAnalysisFps);
+            }
+
+            // Update cycle time (thread-safe via volatile field)
             _targetCycleTimeMs = 1000 / newFps;
-            // Yeni güven eşiğini AI servisine bildir
+
+            // Update confidence threshold in AI service
             _aiAnalysisService.SetConfidenceThreshold((float)newConfidence);
         }
     }
 }
-

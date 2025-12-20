@@ -1,16 +1,16 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
-using PyroSentryAI.Services.Implementations;
+using PyroSentryAI.Services.Configuration;
 using PyroSentryAI.Services.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows;
 using PyroSentryAI.Messages;
 using System.Windows.Threading;
+using Microsoft.Extensions.Options;
+using System.Threading.Tasks;
 
 namespace PyroSentryAI.ViewModels
 {
@@ -23,28 +23,31 @@ namespace PyroSentryAI.ViewModels
         private readonly ICameraViewModelFactory _cameraFactory;
         private readonly DispatcherTimer _alarmCooldownTimer;
         private Models.TblSetting _currentSettings;
+        private readonly Models.TblSetting _fallbackSettings;
 
         [ObservableProperty]
         private bool _isGlobalAlarmActive;
         public ObservableCollection<string> ActiveAlarmDisplayTexts { get; } = new();
 
-        public HomeViewModel(IDatabaseService dbService, IMessenger messenger, ICameraViewModelFactory cameraFactory)
+        public HomeViewModel(IDatabaseService dbService, IMessenger messenger, ICameraViewModelFactory cameraFactory, IOptions<AppSettings> appSettings)
         {
             _dbService = dbService;
             _messenger = messenger;
             _cameraFactory = cameraFactory;
-            // Bu ViewModel'i gelen tüm mesajları dinlemesi için kaydediyoruz 
+            var cfg = appSettings.Value ?? new AppSettings();
+            _fallbackSettings = new Models.TblSetting
+            {
+                AnalysisFps = cfg.DefaultAnalysisFps,
+                ConfidenceThreshold = cfg.DefaultConfidenceThreshold
+            };
             _messenger.RegisterAll(this);
-
-            // ViewModel ilk oluşturulduğunda aktif kameraları yüklüyoruz
             LoadActiveCamerasAsync();
 
             _alarmCooldownTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(5) // Alarm 5 saniye sonra kapanacak
+                Interval = TimeSpan.FromSeconds(VideoConstants.AlarmCooldownSeconds)
             };
-            _alarmCooldownTimer.Tick += OnAlarmCooldownFinished;    //Burada tanımlıyoruz sadece _alarmCooldownTimer'ın .Tick olayının abone listesini bul
-                                                                    // ve bu listeye(+=) ile OnAlarmCooldownFinished metodunun adresini ekle.
+            _alarmCooldownTimer.Tick += OnAlarmCooldownFinished;
         }
         public async void Receive(CameraStatusChangedMessage message)
         {
@@ -58,27 +61,25 @@ namespace PyroSentryAI.ViewModels
                     {
                         if (existingCameraVM != null)
                         {
-                            existingCameraVM.Cleanup();  // Kaynakları temizle
-                            Cameras.Remove(existingCameraVM); // Koleksiyondan kaldır
+                            existingCameraVM.Cleanup();
+                            Cameras.Remove(existingCameraVM);
                         }
 
                     }
                     else
                     {
                         if (existingCameraVM == null)
-                        { // 1. ÖNLEYİCİ SAVUNMA: URL'yi VlcEngine'e göndermeden önce doğrula.
-                            if (!Uri.IsWellFormedUriString(updatedCamera.Rtspurl, UriKind.Absolute))
+                        {
+                            if (!ConfigurationValidator.IsValidRtspUrl(updatedCamera.Rtspurl, updatedCamera.CameraName))
                             {
-                                // Anlamlı bir hata mesajı oluştur.
-                                throw new ArgumentException($"Geçersiz RTSP adresi: '{updatedCamera.Rtspurl}'");
+                                throw new ArgumentException(
+                                    ConfigurationValidator.GetRtspValidationMessage(updatedCamera.Rtspurl, updatedCamera.CameraName));
                             }
                             var cameraVM = _cameraFactory.Create(updatedCamera);
                             Cameras.Add(cameraVM);
-                            if (_currentSettings == null)
-                            {
-                                _currentSettings = await _dbService.GetSettingsAsync();
-                            }
+                            await EnsureSettingsAsync();
                             cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
+                            cameraVM.UpdateAnalysisSettings(_currentSettings.AnalysisFps, _currentSettings.ConfidenceThreshold);
                         }
                     }
                 }
@@ -99,16 +100,14 @@ namespace PyroSentryAI.ViewModels
 
                     if (Cameras.Any(c => c.CameraId == newCamera.CameraId))
                     {
-                        return;   //Onceden olan bir camera Id'si varsa return.
+                        return;
                     }
                     var cameraVM = _cameraFactory.Create(newCamera);
                     {
                         Cameras.Add(cameraVM);
-                        if (_currentSettings == null)
-                        {
-                            _currentSettings = await _dbService.GetSettingsAsync();
-                        }
+                        await EnsureSettingsAsync();
                         cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
+                        cameraVM.UpdateAnalysisSettings(_currentSettings.AnalysisFps, _currentSettings.ConfidenceThreshold);
                     }
                 }
                 catch (Exception ex)
@@ -117,33 +116,34 @@ namespace PyroSentryAI.ViewModels
                 }
             });
         }
+        /// <summary>
+        /// Handles alarm state changes from any camera.
+        /// Updates UI and manages global alarm state with cooldown logic.
+        /// </summary>
         public async void Receive(AlarmStateChangedMessage message)
         {
-            //Bir metodun hangi thread'de çalıştığını, metodun kendi tanımı (public void Receive...) değil, o metodu çağıran (tetikleyen) kod belirler.
-            //Bu kısma CameraViewModel'den alarm mesageleri gelir ama AI işlemi arka plan threadinde çalıştığı için bu kısımda arka plan threadinde çalışır.
-            //Arka plan threadinden arayüz değiiklikleri yapamayız.Bu yüzden UI thread'ine geçiyoruz.
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
-            //Eski alarmlar listesini hazırla ve sil.
+                // Remove old alarm entries for this camera (detection may have cleared or changed)
+                var oldAlarmsForThisCamera = ActiveAlarmDisplayTexts
+                    .Where(text => text.StartsWith(message.CameraName)).ToList();
 
-            var oldAlarmsForThisCamera = ActiveAlarmDisplayTexts
-                .Where(text => text.StartsWith(message.CameraName)).ToList();
+                foreach (var oldAlarm in oldAlarmsForThisCamera)
+                {
+                    ActiveAlarmDisplayTexts.Remove(oldAlarm);
+                }
 
-            foreach (var oldAlarm in oldAlarmsForThisCamera)
-            {
-                ActiveAlarmDisplayTexts.Remove(oldAlarm);
-            }
-
-            foreach (var label in message.DetectedLabels)
-            {
-                string newAlarmText = $"{message.CameraName} - {label.ToUpper()}";
+                // Add new detections from this camera
+                foreach (var label in message.DetectedLabels)
+                {
+                    string newAlarmText = $"{message.CameraName} - {label.ToUpper()}";
                     if (!ActiveAlarmDisplayTexts.Contains(newAlarmText))
                     {
                         ActiveAlarmDisplayTexts.Add(newAlarmText);
                     }
-
                 }
-                // Kameraların alarm bayraklarını, güncel listeye göre ayarla bu foreach ile çerçeveleri 5 saniye boyunca kırmızı yapıyoruz. IsInAlarmState özelliği cameraViewModel'de tanımlı.
+
+                // Mark camera as in alarm state if it has active detections
                 if (message.DetectedLabels.Any())
                 {
                     var alarmCamera = Cameras.FirstOrDefault(c => c.CameraId == message.CameraId);
@@ -155,20 +155,22 @@ namespace PyroSentryAI.ViewModels
 
                 bool isAnyAlarmActiveNow = ActiveAlarmDisplayTexts.Any();
 
-                if (isAnyAlarmActiveNow) // Eğer listede gösterilecek en az bir alarm metni varsa sayacı durdur
+                if (isAnyAlarmActiveNow)
                 {
+                    // Stop cooldown timer - we have active alarms
                     _alarmCooldownTimer.Stop();
 
+                    // Activate global alarm if not already active
                     if (!IsGlobalAlarmActive)
                     {
                         IsGlobalAlarmActive = true;
-                        _messenger.Send(new GlobalAlarmInfoMessage(true, ActiveAlarmDisplayTexts.ToList())); //ToList kullanarak devamlı değişen bir colection
-                                                                                                             //göndermemiş oluyoruz
+                        _messenger.Send(new GlobalAlarmInfoMessage(true, ActiveAlarmDisplayTexts.ToList()));
                     }
-
                 }
-                else // Eğer colectionda metin yoksa timer'ı başlat
+                else
                 {
+                    // No active alarms - start cooldown before clearing global alarm
+                    // This prevents alarm flapping when detections briefly disappear
                     _alarmCooldownTimer.Start();
                 }
             });
@@ -178,22 +180,24 @@ namespace PyroSentryAI.ViewModels
         {
             try
             {
-                _currentSettings = await _dbService.GetSettingsAsync();
+                await EnsureSettingsAsync();
                 var activeCamerasFromDb = await _dbService.GetActiveCamerasAsync();
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     Cameras.Clear();
                     foreach (var dbCamera in activeCamerasFromDb)
                     {
-                        try // Her bir kamera için ayrı try-catch, bir kamera patlarsa diğerleri eklenmeye devam etsin.
+                        try
                         {
-                            if (!Uri.IsWellFormedUriString(dbCamera.Rtspurl, UriKind.Absolute))
+                            if (!ConfigurationValidator.IsValidRtspUrl(dbCamera.Rtspurl, dbCamera.CameraName))
                             {
-                                throw new ArgumentException($"Veritabanından gelen geçersiz RTSP adresi: '{dbCamera.Rtspurl}'");
+                                throw new ArgumentException(
+                                    ConfigurationValidator.GetRtspValidationMessage(dbCamera.Rtspurl, dbCamera.CameraName));
                             }
                             var cameraVM = _cameraFactory.Create(dbCamera);
                             Cameras.Add(cameraVM);
                             cameraVM.StartAnalysis(_currentSettings.AnalysisFps);
+                            cameraVM.UpdateAnalysisSettings(_currentSettings.AnalysisFps, _currentSettings.ConfidenceThreshold);
                         }
                         catch (Exception ex)
                         {
@@ -208,16 +212,21 @@ namespace PyroSentryAI.ViewModels
             }
 
         }
+        /// <summary>
+        /// Called after cooldown period expires with no active alarms.
+        /// Clears global alarm state and resets camera visual indicators.
+        /// </summary>
         private void OnAlarmCooldownFinished(object? sender, EventArgs e)
         {
-            //C# sinifi eventi oldugu icin burada tanımladım.Button vb olsa xaml'de tanımlardım.
             _alarmCooldownTimer.Stop();
 
-            if (!ActiveAlarmDisplayTexts.Any()) //5 saniye sonunda son kontrol olarak calısıyor.Sigorta olarak
+            // Double-check no alarms appeared during cooldown
+            if (!ActiveAlarmDisplayTexts.Any())
             {
                 IsGlobalAlarmActive = false;
                 _messenger.Send(new GlobalAlarmInfoMessage(false, new List<string>()));
-                // Tüm kameraların alarm bayraklarını kapat
+                
+                // Clear visual alarm indicators on all cameras
                 foreach (var camVM in Cameras)
                 {
                     camVM.IsInAlarmState = false;
@@ -225,13 +234,37 @@ namespace PyroSentryAI.ViewModels
             }
         }
 
+        /// <summary>
+        /// Handles settings changes broadcast by SettingsViewModel.
+        /// Updates all active cameras with new analysis parameters.
+        /// </summary>
         public void Receive(SettingsChangedMessage message)
         {
             foreach (var cameraVM in Cameras)
             {
                 cameraVM.UpdateAnalysisSettings(message.NewAnalysisFps, message.NewConfidenceThreshold);
             }
+
+            // Update local settings cache
+            _currentSettings = new Models.TblSetting
+            {
+                AnalysisFps = message.NewAnalysisFps,
+                ConfidenceThreshold = message.NewConfidenceThreshold
+            };
+        }
+
+        /// <summary>
+        /// Ensures settings are loaded before starting camera analysis.
+        /// Uses fallback from appsettings.json if database is not configured.
+        /// </summary>
+        private async Task EnsureSettingsAsync()
+        {
+            if (_currentSettings != null)
+            {
+                return;
+            }
+
+            _currentSettings = await _dbService.GetSettingsAsync() ?? _fallbackSettings;
         }
     }
 }
-

@@ -1,22 +1,20 @@
 ﻿using PyroSentryAI.Models;
 using PyroSentryAI.ViewModels;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace PyroSentryAI.Services.Interfaces
 {
+    /// <summary>
+    /// Factory for creating CameraViewModel instances with proper dependency injection.
+    /// Centralizes the creation logic and reduces coupling between ViewModels.
+    /// </summary>
     public interface ICameraViewModelFactory
     {
-        ///<summary>
-        /// Verilen kamera veritabanı modeline dayanarak tam olarak yapılandırılmış bir CameraViewModel oluşturur.
-        /// <param name="camera">Veritabanından gelen kamera bilgisi.</param>
-        /// <returns>Yeni bir CameraViewModel örneği.</returns>
-        CameraViewModel Create(TblCamera camera, bool initializePlayer=true); 
-        
-        /*Bu factoryi kurmazsak new leyerek alırsak CameraViewModeli newlediğimiz her ViewModel CameraViewModelin servislerini bilmesi gerek sırf
-        bunun için constructorunda her ViewModel istemek zorunda kalıyor ve CameraViewModel kullandıgımız her metotda bunları vermemiz gerekiyor.*/
+        /// <summary>
+        /// Creates a fully configured CameraViewModel from a camera database model.
+        /// </summary>
+        /// <param name="camera">Camera information from database</param>
+        /// <param name="initializePlayer">Whether to initialize the video player (default: true). Set false for settings view.</param>
+        /// <returns>A new CameraViewModel instance ready for use</returns>
+        CameraViewModel Create(TblCamera camera, bool initializePlayer = true);
     }
 }

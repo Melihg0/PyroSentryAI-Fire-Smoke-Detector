@@ -1,5 +1,8 @@
-﻿using Microsoft.ML.OnnxRuntime;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
+using PyroSentryAI.Services.Configuration;
 using PyroSentryAI.Services.Interfaces;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -7,40 +10,53 @@ using SixLabors.ImageSharp.Processing;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
-using System.Diagnostics;
-
-
 
 namespace PyroSentryAI.Services.Implementations
 {
+    /// <summary>
+    /// AI-powered fire and smoke detection service using ONNX Runtime.
+    /// Thread-safe for concurrent detection requests.
+    /// </summary>
     public class AIAnalysisService : IAIAnalysisService, IDisposable
     {
         private readonly InferenceSession _session;
         private readonly string _modelPath;
         private readonly string[] _classLabels = new string[] { "smoke", "fire" };
-        private volatile float _confidenceThreshold = 0.3f;
-        public AIAnalysisService()
+        private volatile float _confidenceThreshold;
+        private readonly ILogger<AIAnalysisService> _logger;
+
+        public AIAnalysisService(IOptions<AppSettings> options, ILogger<AIAnalysisService> logger)
         {
+            _logger = logger;
+            var settings = options.Value ?? new AppSettings();
+            _confidenceThreshold = (float)settings.DefaultConfidenceThreshold;
+            _modelPath = ResolveModelPath(settings.ModelPath);
+
+            // Validate model file exists before attempting to load
+            ConfigurationValidator.ValidateModelFile(_modelPath);
+
             try
             {
-                _modelPath = System.IO.Path.Combine(AppContext.BaseDirectory, "best.onnx");
                 var sessionOptions = new SessionOptions();
-                sessionOptions.AppendExecutionProvider_CUDA(0);
+                if (settings.UseGpu)
+                {
+                    sessionOptions.AppendExecutionProvider_CUDA(0);
+                    _logger.LogInformation("AIAnalysisService initializing with GPU (CUDA) at path {ModelPath}", _modelPath);
+                }
+                else
+                {
+                    _logger.LogInformation("AIAnalysisService initializing with CPU at path {ModelPath}", _modelPath);
+                }
                 _session = new InferenceSession(_modelPath, sessionOptions);
-                System.Diagnostics.Debug.WriteLine("✅ AI Analysis Service started successfully on GPU (CUDA).");
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"❌❌❌ AI Analysis Service failed to start on GPU (CUDA): {ex.Message} ❌❌❌");
+                _logger.LogWarning(ex, "GPU başlatılamadı; CPU ile devam ediliyor. Model: {ModelPath}", _modelPath);
                 var cpuSessionOptions = new SessionOptions
                 {
-                    // Paralel işlem sayısını sistemin işlemci çekirdek sayısına göre ayarlar.
                     IntraOpNumThreads = Environment.ProcessorCount,
-                    // Modelin içindeki operasyonların nasıl paralelleştirileceğini optimize eder.
                     ExecutionMode = ExecutionMode.ORT_PARALLEL,
-                    // Model yüklenirken yapılabilecek tüm optimizasyonları etkinleştirir.
                     GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
                 };
                 _session = new InferenceSession(_modelPath, cpuSessionOptions);
@@ -51,30 +67,31 @@ namespace PyroSentryAI.Services.Implementations
         {
             List<DetectionResult> detectionResults = await Task.Run(() =>
             {
+                var xRatio = (float)image.Width / AIConstants.ModelInputWidth;
+                var yRatio = (float)image.Height / AIConstants.ModelInputHeight;
 
+                using var resizedImage = image.Clone(ctx => ctx.Resize(AIConstants.ModelInputWidth, AIConstants.ModelInputHeight));
+                var inputTensor = new DenseTensor<float>(new[] { 
+                    AIConstants.BatchSize, 
+                    AIConstants.ColorChannels, 
+                    AIConstants.ModelInputHeight, 
+                    AIConstants.ModelInputWidth 
+                });
 
-                const int TargetWidth = 640;
-                const int TargetHeight = 640;
-                var xRatio = (float)image.Width / TargetWidth;
-                var yRatio = (float)image.Height / TargetHeight;
-
-                using var resizedImage = image.Clone(ctx => ctx.Resize(TargetWidth, TargetHeight));
-                var inputTensor = new DenseTensor<float>(new[] { 1, 3, TargetHeight, TargetWidth });
-
-                for (int y = 0; y < TargetHeight; y++)
+                for (int y = 0; y < AIConstants.ModelInputHeight; y++)
                 {
-                    for (int x = 0; x < TargetWidth; x++)
+                    for (int x = 0; x < AIConstants.ModelInputWidth; x++)
                     {
                         Rgb24 pixel = resizedImage[x, y];
-                        inputTensor[0, 0, y, x] = pixel.R / 255.0f;
-                        inputTensor[0, 1, y, x] = pixel.G / 255.0f;
-                        inputTensor[0, 2, y, x] = pixel.B / 255.0f;
+                        inputTensor[0, 0, y, x] = pixel.R / AIConstants.RgbNormalizationFactor;
+                        inputTensor[0, 1, y, x] = pixel.G / AIConstants.RgbNormalizationFactor;
+                        inputTensor[0, 2, y, x] = pixel.B / AIConstants.RgbNormalizationFactor;
                     }
                 }
 
                 var inputs = new List<NamedOnnxValue>
         {
-            NamedOnnxValue.CreateFromTensor("images", inputTensor)
+            NamedOnnxValue.CreateFromTensor(AIConstants.ModelInputTensorName, inputTensor)
         };
 
                 using var results = _session.Run(inputs);
@@ -92,7 +109,7 @@ namespace PyroSentryAI.Services.Implementations
                     int bestClassIndex = -1;
                     for (int j = 0; j < _classLabels.Length; j++)
                     {
-                        var score = outputTensor[0, 4 + j, i];
+                        var score = outputTensor[0, AIConstants.ClassScoresStartIndex + j, i];
                         if (score > maxScore)
                         {
                             maxScore = score;
@@ -102,10 +119,10 @@ namespace PyroSentryAI.Services.Implementations
 
                     if (maxScore > _confidenceThreshold)
                     {
-                        var x_center = outputTensor[0, 0, i];
-                        var y_center = outputTensor[0, 1, i];
-                        var width = outputTensor[0, 2, i];
-                        var height = outputTensor[0, 3, i];
+                        var x_center = outputTensor[0, AIConstants.BoundingBoxCenterXIndex, i];
+                        var y_center = outputTensor[0, AIConstants.BoundingBoxCenterYIndex, i];
+                        var width = outputTensor[0, AIConstants.BoundingBoxWidthIndex, i];
+                        var height = outputTensor[0, AIConstants.BoundingBoxHeightIndex, i];
 
                         var box = new RectangleF(
                             (x_center - width / 2) * xRatio,
@@ -133,7 +150,33 @@ namespace PyroSentryAI.Services.Implementations
 
         public void SetConfidenceThreshold(float newThreshold)
         {
+            if (newThreshold < AIConstants.MinConfidenceThreshold || newThreshold > AIConstants.MaxConfidenceThreshold)
+            {
+                _logger.LogWarning(
+                    "Attempted to set confidence threshold to {NewThreshold}, which is outside valid range [{Min}, {Max}]. Value will be clamped.",
+                    newThreshold, AIConstants.MinConfidenceThreshold, AIConstants.MaxConfidenceThreshold);
+                
+                newThreshold = Math.Clamp(newThreshold, AIConstants.MinConfidenceThreshold, AIConstants.MaxConfidenceThreshold);
+            }
+
             _confidenceThreshold = newThreshold;
+        }
+
+        /// <summary>
+        /// Resolves the model path, supporting both absolute and relative paths.
+        /// Relative paths are resolved from the application base directory.
+        /// </summary>
+        private string ResolveModelPath(string? configuredPath)
+        {
+            if (!string.IsNullOrWhiteSpace(configuredPath))
+            {
+                return System.IO.Path.IsPathRooted(configuredPath)
+                    ? configuredPath
+                    : System.IO.Path.Combine(AppContext.BaseDirectory, configuredPath);
+            }
+
+            // Fallback to default model name in base directory
+            return System.IO.Path.Combine(AppContext.BaseDirectory, "best.onnx");
         }
     }
 }
