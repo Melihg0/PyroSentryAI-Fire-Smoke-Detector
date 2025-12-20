@@ -27,6 +27,14 @@ PyroSentryAI, WPF tabanlı bir yangın/duman tespit istemcisidir. RTSP kameralar
 - Connection string kod içine gömülü değildir; yoksa uygulama fail-fast yapar.
 - Parolalar PBKDF2 (SHA256, varsayılan 100k iterasyon) ile doğrulanır; düz-metın kayıtlar ilk girişte otomatik migrate edilir.
 - Disk üzerinde snapshot tutulmaz; kareler bellek üzerinden alınır, I/O ve sızıntı riski azaltılır.
+- Kapsamlı giriş doğrulaması ve yapılandırma kontrolleri sistem güvenilirliğini artırır.
+
+## Kod Kalitesi ve Bakım
+- **Defansif Programlama**: Giriş noktalarında kapsamlı doğrulama; yanlış yapılandırmalar anlaşılır hata mesajlarıyla erken tespit edilir.
+- **Sabit Değerler**: Magic number'lar merkezi sabitlere taşınmış (AIConstants, VideoConstants), kodun anlaşılabilirliğini ve bakımını kolaylaştırır.
+- **XML Dokümantasyon**: Tüm public API'ler için eksiksiz dokümantasyon; geliştiricilere yol gösterir.
+- **Thread Safety**: Kritik noktalar thread-safe olarak tasarlanmış; volatile alanlar ve lock'lar uygun şekilde kullanılır.
+- **Disposal Patterns**: Kaynaklar açıkça temizlenir; bellek sızıntıları önlenir.
 
 ## Bilinen Gereksinimler
 - .NET 9.0 (WPF)
