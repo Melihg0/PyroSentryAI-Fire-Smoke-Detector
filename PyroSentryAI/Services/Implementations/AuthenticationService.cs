@@ -8,6 +8,10 @@ using System.Threading.Tasks;
 
 namespace PyroSentryAI.Services.Implementations
 {
+    /// <summary>
+    /// Handles user authentication with automatic password hash migration.
+    /// Legacy plain-text passwords are automatically upgraded to PBKDF2 on successful login.
+    /// </summary>
     public class AuthenticationService : IAuthenticationService
     {
         private readonly IDbContextFactory<PyroSentryAiDbContext> _contextFactory;
@@ -17,6 +21,12 @@ namespace PyroSentryAI.Services.Implementations
             _contextFactory = contextFactory;
         }
 
+        /// <summary>
+        /// Authenticates a user and automatically migrates legacy passwords.
+        /// </summary>
+        /// <param name="username">Username to authenticate</param>
+        /// <param name="password">Plain-text password</param>
+        /// <returns>True if authentication succeeds, false otherwise</returns>
         public async Task<bool> AuthenticateAsync(string username, string password)
         {
             await using var context = await _contextFactory.CreateDbContextAsync();
@@ -32,7 +42,7 @@ namespace PyroSentryAI.Services.Implementations
                 return true;
             }
 
-            // Legacy düz metin destekle ve başarılı girişte PBKDF2'ye yükselt
+            // Automatic migration: verify legacy plain-text password and upgrade to PBKDF2
             if (!PasswordHasher.IsSupportedHash(user.PasswordHash) &&
                 string.Equals(user.PasswordHash, password, StringComparison.Ordinal))
             {

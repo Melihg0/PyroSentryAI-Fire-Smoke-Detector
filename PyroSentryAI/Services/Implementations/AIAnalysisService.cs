@@ -14,6 +14,10 @@ using System.Threading.Tasks;
 
 namespace PyroSentryAI.Services.Implementations
 {
+    /// <summary>
+    /// AI-powered fire and smoke detection service using ONNX Runtime.
+    /// Thread-safe for concurrent detection requests.
+    /// </summary>
     public class AIAnalysisService : IAIAnalysisService, IDisposable
     {
         private readonly InferenceSession _session;
@@ -158,6 +162,10 @@ namespace PyroSentryAI.Services.Implementations
             _confidenceThreshold = newThreshold;
         }
 
+        /// <summary>
+        /// Resolves the model path, supporting both absolute and relative paths.
+        /// Relative paths are resolved from the application base directory.
+        /// </summary>
         private string ResolveModelPath(string? configuredPath)
         {
             if (!string.IsNullOrWhiteSpace(configuredPath))
@@ -167,6 +175,7 @@ namespace PyroSentryAI.Services.Implementations
                     : System.IO.Path.Combine(AppContext.BaseDirectory, configuredPath);
             }
 
+            // Fallback to default model name in base directory
             return System.IO.Path.Combine(AppContext.BaseDirectory, "best.onnx");
         }
     }

@@ -6,6 +6,11 @@ using System.Runtime.InteropServices;
 
 namespace PyroSentryAI.Services.Video
 {
+    /// <summary>
+    /// Captures video frames from LibVLC in memory without disk I/O.
+    /// Thread-safe for frame retrieval while video is playing.
+    /// Must be disposed to free pinned memory.
+    /// </summary>
     public sealed class VideoFrameGrabber : IDisposable
     {
         private readonly int _width;
@@ -28,18 +33,29 @@ namespace PyroSentryAI.Services.Video
             _bufferPtr = _bufferHandle.AddrOfPinnedObject();
         }
 
+        /// <summary>
+        /// Attaches this frame grabber to a media player.
+        /// Must be called before starting playback.
+        /// </summary>
         public void Attach(MediaPlayer mediaPlayer)
         {
             mediaPlayer.SetVideoFormat(VideoConstants.VideoFormat, (uint)_width, (uint)_height, (uint)_pitch);
             mediaPlayer.SetVideoCallbacks(LockCallback, null, DisplayCallback);
         }
 
+        /// <summary>
+        /// Called by LibVLC to get the buffer pointer for writing frame data.
+        /// </summary>
         private IntPtr LockCallback(IntPtr opaque, ref IntPtr planes)
         {
             planes = _bufferPtr;
             return IntPtr.Zero;
         }
 
+        /// <summary>
+        /// Called by LibVLC after a frame has been written to the buffer.
+        /// Copies the frame data for safe retrieval by other threads.
+        /// </summary>
         private void DisplayCallback(IntPtr opaque, IntPtr picture)
         {
             lock (_frameLock)
@@ -49,6 +65,12 @@ namespace PyroSentryAI.Services.Video
             }
         }
 
+        /// <summary>
+        /// Attempts to retrieve the latest video frame.
+        /// Returns false if no frame has been captured yet.
+        /// </summary>
+        /// <param name="image">Output RGB24 image, or null if no frame available</param>
+        /// <returns>True if a frame was successfully retrieved</returns>
         public bool TryGetFrame(out Image<Rgb24>? image)
         {
             image = null;
